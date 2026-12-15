@@ -1,1 +1,91 @@
+name: APK Oluştur
 
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Projeyi hazırla (ZIP yüklendiyse aç)
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for archive in *.zip; do
+            unzip -o -q "$archive"
+          done
+
+          if [ -d AOF_Not_Asistani/www ]; then
+            project_dir=AOF_Not_Asistani
+          elif [ -d www ]; then
+            project_dir=.
+          else
+            echo "www klasörü bulunamadı; ZIP içeriğini kontrol edin." >&2
+            exit 1
+          fi
+
+          echo "PROJ=$project_dir" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Android projesini oluştur
+        run: |
+          cd "$PROJ"
+          npm install
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Uygulama simgelerini yerleştir
+        run: |
+          cd "$PROJ"
+          resources=android/app/src/main/res
+          rm -rf "$resources/mipmap-anydpi-v26"
+          for item in "mdpi 48" "hdpi 72" "xhdpi 96" "xxhdpi 144" "xxxhdpi 192"; do
+            read -r density size <<< "$item"
+            source="www/icons/icon-${size}.png"
+            if [ ! -f "$source" ]; then
+              echo "Uygulama simgesi bulunamadı: $source" >&2
+              exit 1
+            fi
+            mkdir -p "$resources/mipmap-$density"
+            cp "$source" "$resources/mipmap-$density/ic_launcher.png"
+            cp "$source" "$resources/mipmap-$density/ic_launcher_round.png"
+          done
+
+      - name: APK derle
+        run: |
+          cd "$PROJ/android"
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/AOF-Not-Asistani.apk"
+
+      - name: APK'yı Actions sayfasına ekle
+        uses: actions/upload-artifact@v4
+        with:
+          name: AOF-Not-Asistani-APK
+          path: AOF-Not-Asistani.apk
+
+      - name: APK'yı Releases sayfasına koy
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: AÖF Not Asistanı v1.0.${{ github.run_number }}
+          files: AOF-Not-Asistani.apk
